@@ -73,6 +73,7 @@ export async function joinRoom(roomId: string, nickname: string): Promise<RoomHa
   // de que joinRoom haya resuelto (si no, la UI se pierde el primer emit).
   let lastStatus: RoomStatus = "joining";
   let lastMembers: Member[] = [];
+  let left = false;
 
   const emitStatus = (s: RoomStatus) => { lastStatus = s; statusCbs.forEach((c) => c(s)); };
   const emitMessage = (m: ChatMessage) => msgCbs.forEach((c) => c(m));
@@ -102,7 +103,7 @@ export async function joinRoom(roomId: string, nickname: string): Promise<RoomHa
 
   // La sala está "reconnecting" mientras haya algún peer caído; si no, "joined".
   const refreshConnState = () => {
-    if (lastStatus === "full" || lastStatus === "error") return;
+    if (left || lastStatus === "full" || lastStatus === "error") return;
     emitStatus(disconnected.size > 0 ? "reconnecting" : "joined");
   };
 
@@ -254,8 +255,10 @@ export async function joinRoom(roomId: string, nickname: string): Promise<RoomHa
     onPresence(cb) { presCbs.push(cb); cb(lastMembers); },
     onStatus(cb) { statusCbs.push(cb); cb(lastStatus); },
     async leave() {
+      left = true;
       for (const t of recoveryTimers.values()) clearTimeout(t);
       recoveryTimers.clear();
+      disconnected.clear();
       for (const { pc } of peers.values()) pc.close();
       peers.clear();
       await sig.leave();
