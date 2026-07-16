@@ -15,10 +15,46 @@ export type RoomHandle = {
 
 export const MAX_MEMBERS = 8;
 const STUN = ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"];
+const NICK_MAX = 24;
+const ID_MAX = 100;
+const COLOR_MAX = 32;
+const RECOVERY_MS = 8000; // ventana de gracia para "disconnected" transitorio
 
 // PURO: la conexión la inicia el peer con peerId menor (rompe el "glare").
 export function shouldInitiate(myPeerId: string, otherPeerId: string): boolean {
   return myPeerId < otherPeerId;
+}
+
+// PURO: valida y sanea un mensaje recibido de la red. Nunca confiar en el peer:
+// el emisor puede mandar basura, campos faltantes, control chars o cuerpos gigantes.
+export function parseIncomingMessage(raw: unknown): ChatMessage | null {
+  if (typeof raw !== "string") return null;
+  let obj: unknown;
+  try {
+    obj = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!obj || typeof obj !== "object") return null;
+  const o = obj as Record<string, unknown>;
+  if (
+    typeof o.id !== "string" ||
+    typeof o.nickname !== "string" ||
+    typeof o.color !== "string" ||
+    typeof o.body !== "string"
+  ) {
+    return null;
+  }
+  const body = sanitizeBody(o.body);
+  if (!body) return null;
+  return {
+    id: o.id.slice(0, ID_MAX),
+    nickname: o.nickname.slice(0, NICK_MAX),
+    color: o.color.slice(0, COLOR_MAX),
+    body,
+    ts: typeof o.ts === "number" ? o.ts : Date.now(),
+    system: false,
+  };
 }
 
 type PeerEntry = {
@@ -32,7 +68,13 @@ export async function joinRoom(roomId: string, nickname: string): Promise<RoomHa
   const msgCbs: Array<(m: ChatMessage) => void> = [];
   const presCbs: Array<(m: Member[]) => void> = [];
   const statusCbs: Array<(s: RoomStatus) => void> = [];
-  const emitStatus = (s: RoomStatus) => statusCbs.forEach((c) => c(s));
+
+  // Último estado conocido, para reproducirlo a quien se suscriba después
+  // de que joinRoom haya resuelto (si no, la UI se pierde el primer emit).
+  let lastStatus: RoomStatus = "joining";
+  let lastMembers: Member[] = [];
+
+  const emitStatus = (s: RoomStatus) => { lastStatus = s; statusCbs.forEach((c) => c(s)); };
   const emitMessage = (m: ChatMessage) => msgCbs.forEach((c) => c(m));
 
   emitStatus("joining");
@@ -42,8 +84,8 @@ export async function joinRoom(roomId: string, nickname: string): Promise<RoomHa
   const sig = await openSignaling(roomId, me);
 
   const emitPresence = () => {
-    const members = sig.members().map((p) => ({ nickname: p.nickname, color: p.color }));
-    presCbs.forEach((c) => c(members));
+    lastMembers = sig.members().map((p) => ({ nickname: p.nickname, color: p.color }));
+    presCbs.forEach((c) => c(lastMembers));
   };
 
   // Aforo blando: members() ya me incluye. Más de 8 => sala llena.
@@ -54,6 +96,24 @@ export async function joinRoom(roomId: string, nickname: string): Promise<RoomHa
   }
 
   const peers = new Map<string, PeerEntry>();
+  const earlyCandidates = new Map<string, RTCIceCandidateInit[]>();
+  const disconnected = new Set<string>();
+  const recoveryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+  // La sala está "reconnecting" mientras haya algún peer caído; si no, "joined".
+  const refreshConnState = () => {
+    if (lastStatus === "full" || lastStatus === "error") return;
+    emitStatus(disconnected.size > 0 ? "reconnecting" : "joined");
+  };
+
+  function teardownPeer(id: string) {
+    const e = peers.get(id);
+    if (e) { e.pc.close(); peers.delete(id); }
+    disconnected.delete(id);
+    const t = recoveryTimers.get(id);
+    if (t) { clearTimeout(t); recoveryTimers.delete(id); }
+    earlyCandidates.delete(id);
+  }
 
   function makeConnection(otherId: string, initiator: boolean): PeerEntry {
     const existing = peers.get(otherId);
@@ -63,28 +123,58 @@ export async function joinRoom(roomId: string, nickname: string): Promise<RoomHa
     const entry: PeerEntry = { pc, remoteSet: false, pending: [] };
     peers.set(otherId, entry);
 
+    // Candidatos que llegaron antes de crear esta conexión.
+    const early = earlyCandidates.get(otherId);
+    if (early) { entry.pending.push(...early); earlyCandidates.delete(otherId); }
+
     pc.onicecandidate = (e) => {
       if (e.candidate) sig.signal(otherId, { kind: "candidate", payload: e.candidate.toJSON() });
     };
     pc.onconnectionstatechange = () => {
-      if (["failed", "closed", "disconnected"].includes(pc.connectionState)) {
-        pc.close();
-        peers.delete(otherId);
+      const st = pc.connectionState;
+      if (st === "failed" || st === "closed") {
+        teardownPeer(otherId);
+        refreshConnState();
+      } else if (st === "disconnected") {
+        // Transitorio: damos una ventana de gracia antes de descartar.
+        disconnected.add(otherId);
+        refreshConnState();
+        if (!recoveryTimers.has(otherId)) {
+          recoveryTimers.set(otherId, setTimeout(() => {
+            recoveryTimers.delete(otherId);
+            if (peers.get(otherId)?.pc.connectionState === "disconnected") {
+              teardownPeer(otherId);
+              refreshConnState();
+            }
+          }, RECOVERY_MS));
+        }
+      } else if (st === "connected") {
+        disconnected.delete(otherId);
+        const t = recoveryTimers.get(otherId);
+        if (t) { clearTimeout(t); recoveryTimers.delete(otherId); }
+        refreshConnState();
       }
     };
 
     const setupChannel = (dc: RTCDataChannel) => {
       entry.dc = dc;
       dc.onmessage = (ev) => {
-        try { emitMessage(JSON.parse(ev.data) as ChatMessage); } catch { /* ignorar basura */ }
+        const m = parseIncomingMessage(ev.data);
+        if (m) emitMessage(m);
       };
     };
 
     if (initiator) {
       setupChannel(pc.createDataChannel("chat"));
-      pc.createOffer()
-        .then((offer) => pc.setLocalDescription(offer))
-        .then(() => sig.signal(otherId, { kind: "offer", payload: pc.localDescription }));
+      (async () => {
+        try {
+          const offer = await pc.createOffer();
+          await pc.setLocalDescription(offer);
+          sig.signal(otherId, { kind: "offer", payload: pc.localDescription });
+        } catch {
+          teardownPeer(otherId);
+        }
+      })();
     } else {
       pc.ondatachannel = (ev) => setupChannel(ev.channel);
     }
@@ -98,24 +188,34 @@ export async function joinRoom(roomId: string, nickname: string): Promise<RoomHa
   }
 
   sig.onSignal(async (from, data: SignalData) => {
-    if (data.kind === "offer") {
-      const entry = makeConnection(from, false);
-      await entry.pc.setRemoteDescription(data.payload as RTCSessionDescriptionInit);
-      await flushCandidates(entry);
-      const answer = await entry.pc.createAnswer();
-      await entry.pc.setLocalDescription(answer);
-      sig.signal(from, { kind: "answer", payload: entry.pc.localDescription });
-    } else if (data.kind === "answer") {
-      const entry = peers.get(from);
-      if (!entry) return;
-      await entry.pc.setRemoteDescription(data.payload as RTCSessionDescriptionInit);
-      await flushCandidates(entry);
-    } else if (data.kind === "candidate") {
-      const entry = peers.get(from);
-      if (!entry) return;
-      const cand = data.payload as RTCIceCandidateInit;
-      if (entry.remoteSet) await entry.pc.addIceCandidate(cand);
-      else entry.pending.push(cand);
+    try {
+      if (data.kind === "offer") {
+        const entry = makeConnection(from, false);
+        await entry.pc.setRemoteDescription(data.payload as RTCSessionDescriptionInit);
+        await flushCandidates(entry);
+        const answer = await entry.pc.createAnswer();
+        await entry.pc.setLocalDescription(answer);
+        sig.signal(from, { kind: "answer", payload: entry.pc.localDescription });
+      } else if (data.kind === "answer") {
+        const entry = peers.get(from);
+        if (!entry) return;
+        await entry.pc.setRemoteDescription(data.payload as RTCSessionDescriptionInit);
+        await flushCandidates(entry);
+      } else if (data.kind === "candidate") {
+        const cand = data.payload as RTCIceCandidateInit;
+        const entry = peers.get(from);
+        if (!entry) {
+          // Candidato antes de la oferta: lo guardamos hasta crear la conexión.
+          const buf = earlyCandidates.get(from) ?? [];
+          buf.push(cand);
+          earlyCandidates.set(from, buf);
+          return;
+        }
+        if (entry.remoteSet) await entry.pc.addIceCandidate(cand);
+        else entry.pending.push(cand);
+      }
+    } catch {
+      teardownPeer(from);
     }
   });
 
@@ -125,8 +225,7 @@ export async function joinRoom(roomId: string, nickname: string): Promise<RoomHa
     if (shouldInitiate(me.peerId, peer.peerId)) makeConnection(peer.peerId, true);
   });
   sig.onPeerLeave((peerId) => {
-    const entry = peers.get(peerId);
-    if (entry) { entry.pc.close(); peers.delete(peerId); }
+    teardownPeer(peerId);
     emitPresence();
   });
 
@@ -152,9 +251,11 @@ export async function joinRoom(roomId: string, nickname: string): Promise<RoomHa
       }
     },
     onMessage(cb) { msgCbs.push(cb); },
-    onPresence(cb) { presCbs.push(cb); },
-    onStatus(cb) { statusCbs.push(cb); },
+    onPresence(cb) { presCbs.push(cb); cb(lastMembers); },
+    onStatus(cb) { statusCbs.push(cb); cb(lastStatus); },
     async leave() {
+      for (const t of recoveryTimers.values()) clearTimeout(t);
+      recoveryTimers.clear();
       for (const { pc } of peers.values()) pc.close();
       peers.clear();
       await sig.leave();
