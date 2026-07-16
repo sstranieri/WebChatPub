@@ -1,5 +1,4 @@
 const BODY_MAX = 2000;
-// eslint-disable-next-line no-control-regex
 const CONTROL = /[\x00-\x1F\x7F]/g;
 const URL_RE = /https?:\/\/[^\s<>"]+/gi;
 
