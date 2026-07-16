@@ -42,12 +42,23 @@ export async function openSignaling(roomId: string, me: PeerInfo): Promise<Signa
     });
 
   await new Promise<void>((resolve, reject) => {
+    let settled = false;
     const timer = setTimeout(() => {
-      sb.removeChannel(channel);
-      reject(new Error("signaling connect timeout"));
+      rejectOnce(new Error("signaling connect timeout"));
     }, 10000);
-    const resolveOnce = () => { clearTimeout(timer); resolve(); };
-    const rejectOnce = (err: Error) => { clearTimeout(timer); reject(err); };
+    const resolveOnce = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    const rejectOnce = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      sb.removeChannel(channel);
+      reject(err);
+    };
 
     channel.subscribe(async (status) => {
       if (status === "SUBSCRIBED") {
