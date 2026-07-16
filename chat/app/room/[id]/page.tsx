@@ -48,7 +48,7 @@ function RoomPageInner() {
   const shareUrl = typeof window !== "undefined" ? window.location.href.split("?")[0] : "";
 
   return (
-    <main className="min-h-dvh flex flex-col bg-[radial-gradient(circle_at_70%_10%,#fff0fa,#eef6ff)]">
+    <main data-status={status} className="min-h-dvh flex flex-col bg-[radial-gradient(circle_at_70%_10%,#fff0fa,#eef6ff)]">
       <header className="flex items-center justify-between px-4 py-3 bg-white/80 backdrop-blur border-b">
         <h1 className="font-black text-fuchsia-600">Chat efímero 🎈</h1>
         <ShareBar url={shareUrl} />
