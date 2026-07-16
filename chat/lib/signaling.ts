@@ -27,12 +27,14 @@ export async function openSignaling(roomId: string, me: PeerInfo): Promise<Signa
   });
 
   channel
-    .on("presence", { event: "sync" }, () => { if (tracked) onFirstSync(); })
-    .on("presence", { event: "join" }, ({ newPresences }) => {
-      for (const p of newPresences as unknown as PeerInfo[]) joinCbs.forEach((c) => c(p));
+    .on("presence", { event: "sync" }, () => {
+      if (tracked && channel.presenceState()[me.peerId]) onFirstSync();
     })
-    .on("presence", { event: "leave" }, ({ leftPresences }) => {
-      for (const p of leftPresences as unknown as PeerInfo[]) leaveCbs.forEach((c) => c(p.peerId));
+    .on<PeerInfo>("presence", { event: "join" }, ({ newPresences }) => {
+      for (const p of newPresences) joinCbs.forEach((c) => c(p));
+    })
+    .on<PeerInfo>("presence", { event: "leave" }, ({ leftPresences }) => {
+      for (const p of leftPresences) leaveCbs.forEach((c) => c(p.peerId));
     })
     .on("broadcast", { event: "signal" }, ({ payload }) => {
       const { to, from, data } = payload as { to: string; from: string; data: SignalData };
@@ -40,17 +42,27 @@ export async function openSignaling(roomId: string, me: PeerInfo): Promise<Signa
     });
 
   await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      sb.removeChannel(channel);
+      reject(new Error("signaling connect timeout"));
+    }, 10000);
+    const resolveOnce = () => { clearTimeout(timer); resolve(); };
+    const rejectOnce = (err: Error) => { clearTimeout(timer); reject(err); };
+
     channel.subscribe(async (status) => {
       if (status === "SUBSCRIBED") {
-        await channel.track(me);
+        const trackStatus = await channel.track(me);
+        if (trackStatus !== "ok") {
+          rejectOnce(new Error("presence track failed: " + trackStatus));
+          return;
+        }
         tracked = true;
-        resolve();
-      } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-        reject(new Error("signaling subscribe failed"));
+        firstSync.then(resolveOnce);
+      } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+        rejectOnce(new Error("signaling subscribe failed"));
       }
     });
   });
-  await firstSync;
 
   return {
     peerId: me.peerId,
