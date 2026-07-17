@@ -141,7 +141,7 @@ function RoomPageInner() {
             <span className="grid place-items-center size-8 rounded-xl bg-primary text-on-primary shrink-0">
               <ChatIcon className="size-5" />
             </span>
-            <h1 className="font-display font-bold text-foreground truncate lowercase tracking-tight">blink</h1>
+            <h1 className="font-display font-bold text-foreground truncate lowercase tracking-tight">rums</h1>
           </div>
           <div className="flex items-center gap-2 shrink-0">
             <ThemeToggle />
