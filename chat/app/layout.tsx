@@ -17,7 +17,7 @@ const nunito = Nunito({
 });
 
 export const metadata: Metadata = {
-  title: "ephem",
+  title: "blink",
   description:
     "Salas de chat privadas y efímeras: mensajes P2P cifrados que no se guardan en ningún lado.",
 };
