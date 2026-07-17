@@ -14,6 +14,15 @@ export type SignalHandle = {
 
 export async function openSignaling(roomId: string, me: PeerInfo): Promise<SignalHandle> {
   const sb = getSupabase();
+  const topic = `room:${roomId}`;
+
+  // supabase-js reutiliza canales por topic: si ya existe uno (doble-montaje de
+  // React StrictMode, o un re-join en la misma pestaña), agregarle callbacks tras
+  // subscribe() lanza error. Removemos cualquier canal previo del mismo topic.
+  for (const c of sb.getChannels()) {
+    if (c.topic === `realtime:${topic}`) await sb.removeChannel(c);
+  }
+
   const joinCbs: Array<(p: PeerInfo) => void> = [];
   const leaveCbs: Array<(id: string) => void> = [];
   const signalCbs: Array<(from: string, d: SignalData) => void> = [];
@@ -22,14 +31,20 @@ export async function openSignaling(roomId: string, me: PeerInfo): Promise<Signa
   const firstSync = new Promise<void>((r) => { onFirstSync = r; });
   let tracked = false;
 
-  const channel = sb.channel(`room:${roomId}`, {
+  const channel = sb.channel(topic, {
     config: { presence: { key: me.peerId }, broadcast: { self: false } },
   });
 
+  // Resuelve firstSync en cuanto veamos NUESTRA propia presencia. El "sync" con
+  // self puede llegar durante el await de track() (antes de tracked=true), así
+  // que además lo re-chequeamos justo después de track — si no, esperaríamos un
+  // sync que ya no vuelve a dispararse y caeríamos en el timeout.
+  const checkSelfPresent = () => {
+    if (tracked && channel.presenceState()[me.peerId]) onFirstSync();
+  };
+
   channel
-    .on("presence", { event: "sync" }, () => {
-      if (tracked && channel.presenceState()[me.peerId]) onFirstSync();
-    })
+    .on("presence", { event: "sync" }, () => { checkSelfPresent(); })
     .on<PeerInfo>("presence", { event: "join" }, ({ newPresences }) => {
       for (const p of newPresences) joinCbs.forEach((c) => c(p));
     })
@@ -69,6 +84,7 @@ export async function openSignaling(roomId: string, me: PeerInfo): Promise<Signa
         }
         tracked = true;
         firstSync.then(resolveOnce);
+        checkSelfPresent(); // por si el sync con self ya ocurrió durante el track
       } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
         rejectOnce(new Error("signaling subscribe failed"));
       }

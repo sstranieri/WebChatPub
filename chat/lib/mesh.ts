@@ -62,7 +62,10 @@ type PeerEntry = {
   dc?: RTCDataChannel;
   remoteSet: boolean;
   pending: RTCIceCandidateInit[];
+  outbox: string[]; // mensajes salientes mientras el DataChannel aún no abre
 };
+
+const OUTBOX_MAX = 100;
 
 export async function joinRoom(roomId: string, nickname: string): Promise<RoomHandle> {
   const msgCbs: Array<(m: ChatMessage) => void> = [];
@@ -121,7 +124,7 @@ export async function joinRoom(roomId: string, nickname: string): Promise<RoomHa
     if (existing) return existing;
 
     const pc = new RTCPeerConnection({ iceServers: [{ urls: STUN }] });
-    const entry: PeerEntry = { pc, remoteSet: false, pending: [] };
+    const entry: PeerEntry = { pc, remoteSet: false, pending: [], outbox: [] };
     peers.set(otherId, entry);
 
     // Candidatos que llegaron antes de crear esta conexión.
@@ -159,6 +162,11 @@ export async function joinRoom(roomId: string, nickname: string): Promise<RoomHa
 
     const setupChannel = (dc: RTCDataChannel) => {
       entry.dc = dc;
+      dc.onopen = () => {
+        // Vaciar los mensajes que se enviaron mientras el canal aún no abría.
+        for (const d of entry.outbox) dc.send(d);
+        entry.outbox = [];
+      };
       dc.onmessage = (ev) => {
         const m = parseIncomingMessage(ev.data);
         if (m) emitMessage(m);
@@ -247,8 +255,13 @@ export async function joinRoom(roomId: string, nickname: string): Promise<RoomHa
       const msg: ChatMessage = { id: crypto.randomUUID(), nickname, color, body: clean, ts: Date.now() };
       emitMessage(msg); // eco local inmediato
       const data = JSON.stringify(msg);
-      for (const { dc } of peers.values()) {
-        if (dc && dc.readyState === "open") dc.send(data);
+      for (const entry of peers.values()) {
+        if (entry.dc && entry.dc.readyState === "open") {
+          entry.dc.send(data);
+        } else if (entry.outbox.length < OUTBOX_MAX) {
+          // El canal aún no abrió (negociación en curso): encolar y enviar al abrir.
+          entry.outbox.push(data);
+        }
       }
     },
     onMessage(cb) { msgCbs.push(cb); },

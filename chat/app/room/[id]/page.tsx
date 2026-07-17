@@ -20,14 +20,15 @@ function RoomPageInner() {
 
   useEffect(() => {
     if (!isValidRoomId(id) || !nick) { router.replace("/"); return; }
-    const saved = sessionStorage.getItem(`chat:${id}`);
-    if (saved) setMessages(JSON.parse(saved));
 
     let handle: RoomHandle | null = null;
     let alive = true;
     joinRoom(id, nick).then((h) => {
       if (!alive) { h.leave(); return; }
       handle = h; handleRef.current = h;
+      // Restaurar scrollback local (solo cliente) al conectar.
+      const saved = sessionStorage.getItem(`chat:${id}`);
+      if (saved) setMessages(JSON.parse(saved));
       h.onStatus(setStatus);
       h.onPresence(setMembers);
       h.onMessage((m) => setMessages((prev) => {
@@ -36,7 +37,7 @@ function RoomPageInner() {
         sessionStorage.setItem(`chat:${id}`, JSON.stringify(next.slice(-200)));
         return next;
       }));
-    }).catch((e) => { if (e.message === "full") setStatus("full"); else setStatus("error"); });
+    }).catch((e) => { if (!alive) return; if (e.message === "full") setStatus("full"); else setStatus("error"); });
 
     const onUnload = () => handle?.leave();
     window.addEventListener("beforeunload", onUnload);
