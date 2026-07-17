@@ -17,6 +17,7 @@ export function ShareBar({ url }: { url: string }) {
 
   return (
     <button
+      type="button"
       onClick={copy}
       aria-label="Copiar link de la sala"
       className={

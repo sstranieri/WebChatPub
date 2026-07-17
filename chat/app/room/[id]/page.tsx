@@ -2,13 +2,92 @@
 import { Suspense, useEffect, useRef, useState } from "react";
 import { useParams, useSearchParams, useRouter } from "next/navigation";
 import { joinRoom, type RoomHandle, type ChatMessage, type Member, type RoomStatus } from "@/lib/mesh";
-import { isValidRoomId } from "@/lib/identity";
+import { isValidRoomId, validateNickname } from "@/lib/identity";
 import { MessageList } from "@/components/MessageList";
 import { Composer } from "@/components/Composer";
 import { PresenceBar } from "@/components/PresenceBar";
 import { ShareBar } from "@/components/ShareBar";
 import { RoomFullScreen } from "@/components/RoomFullScreen";
-import { ChatIcon, WifiIcon, AlertIcon } from "@/components/icons";
+import { ChatIcon, WifiIcon, AlertIcon, SparkIcon, LockIcon } from "@/components/icons";
+
+// Pantalla que pide solo el nickname cuando entrás por un link de sala (sin nick
+// en la URL). En vez de rebotar al inicio, entrás acá mismo.
+function JoinGate({ roomId }: { roomId: string }) {
+  const router = useRouter();
+  const [nick, setNick] = useState("");
+  const [err, setErr] = useState("");
+
+  function submit(e: React.FormEvent) {
+    e.preventDefault();
+    const v = validateNickname(nick);
+    if (!v.ok) {
+      setErr(v.error ?? "Nickname inválido");
+      return;
+    }
+    router.replace(`/room/${roomId}?nick=${encodeURIComponent(v.value)}`);
+  }
+
+  return (
+    <main className="relative min-h-dvh grid place-items-center overflow-hidden px-4 py-8 sm:p-6">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 size-[38rem] max-w-[120vw] rounded-full opacity-[0.14] blur-3xl"
+        style={{ background: "var(--primary)" }}
+      />
+      <div className="relative w-full max-w-md rounded-3xl bg-surface border border-border shadow-xl shadow-black/5 p-6 sm:p-8 animate-rise-in">
+        <div className="flex items-center gap-3 mb-1">
+          <span className="grid place-items-center size-11 rounded-2xl bg-primary text-on-primary shadow-sm">
+            <ChatIcon className="size-6" />
+          </span>
+          <div>
+            <h1 className="font-display text-2xl font-bold leading-none text-foreground">Te invitaron a una sala</h1>
+            <p className="text-xs text-muted mt-1">Elegí un nombre para entrar</p>
+          </div>
+        </div>
+
+        <form onSubmit={submit} className="mt-6">
+          <label htmlFor="nick" className="block text-sm font-bold mb-1.5 text-foreground">
+            Nickname
+          </label>
+          <input
+            id="nick"
+            value={nick}
+            onChange={(e) => {
+              setNick(e.target.value);
+              if (err) setErr("");
+            }}
+            maxLength={24}
+            autoFocus
+            autoComplete="off"
+            autoCapitalize="off"
+            enterKeyHint="go"
+            placeholder="¿Cómo te llamás?"
+            className="w-full rounded-2xl border border-border bg-background text-foreground placeholder:text-muted text-[16px] px-4 py-3 min-h-[48px] transition-colors focus:border-primary"
+          />
+          <button
+            type="submit"
+            className="mt-3 w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-primary text-on-primary font-bold py-3 min-h-[48px] shadow-sm cursor-pointer transition-transform duration-150 hover:brightness-105 active:scale-[0.98]"
+          >
+            <SparkIcon className="size-5" />
+            Entrar a la sala
+          </button>
+        </form>
+
+        {err && (
+          <p role="alert" className="mt-3 inline-flex items-center gap-1.5 text-sm font-semibold text-red-600 dark:text-red-400">
+            <AlertIcon className="size-4 shrink-0" />
+            {err}
+          </p>
+        )}
+
+        <p className="mt-6 flex items-start gap-2 text-xs text-muted leading-relaxed">
+          <LockIcon className="size-4 shrink-0 mt-px" />
+          Los mensajes viajan cifrados directo entre ustedes (P2P) y no se guardan en ningún lado.
+        </p>
+      </div>
+    </main>
+  );
+}
 
 function RoomPageInner() {
   const { id } = useParams<{ id: string }>();
@@ -20,7 +99,8 @@ function RoomPageInner() {
   const handleRef = useRef<RoomHandle | null>(null);
 
   useEffect(() => {
-    if (!isValidRoomId(id) || !nick) { router.replace("/"); return; }
+    if (!isValidRoomId(id)) { router.replace("/"); return; }
+    if (!nick) return; // esperar a que el usuario elija su nombre en el gate
 
     let handle: RoomHandle | null = null;
     let alive = true;
@@ -45,6 +125,8 @@ function RoomPageInner() {
     return () => { alive = false; window.removeEventListener("beforeunload", onUnload); handle?.leave(); };
   }, [id, nick, router]);
 
+  if (!isValidRoomId(id)) return null;
+  if (!nick) return <JoinGate roomId={id} />;
   if (status === "full") return <RoomFullScreen />;
 
   const shareUrl = typeof window !== "undefined" ? window.location.href.split("?")[0] : "";

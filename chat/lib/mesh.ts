@@ -1,9 +1,10 @@
 import { openSignaling, type PeerInfo, type SignalData } from "./signaling";
 import { sanitizeBody } from "./sanitize";
 import { colorForUser } from "./identity";
+import { resolveCountry } from "./geo";
 
-export type ChatMessage = { id: string; nickname: string; color: string; body: string; ts: number; system?: boolean };
-export type Member = { nickname: string; color: string };
+export type ChatMessage = { id: string; nickname: string; color: string; body: string; ts: number; system?: boolean; country?: string };
+export type Member = { nickname: string; color: string; country?: string };
 export type RoomStatus = "joining" | "joined" | "full" | "reconnecting" | "error";
 export type RoomHandle = {
   send(body: string): void;
@@ -47,6 +48,7 @@ export function parseIncomingMessage(raw: unknown): ChatMessage | null {
   }
   const body = sanitizeBody(o.body);
   if (!body) return null;
+  const country = typeof o.country === "string" && /^[a-z]{2}$/.test(o.country) ? o.country : undefined;
   return {
     id: o.id.slice(0, ID_MAX),
     nickname: o.nickname.slice(0, NICK_MAX),
@@ -54,6 +56,7 @@ export function parseIncomingMessage(raw: unknown): ChatMessage | null {
     body,
     ts: typeof o.ts === "number" ? o.ts : Date.now(),
     system: false,
+    country,
   };
 }
 
@@ -84,11 +87,12 @@ export async function joinRoom(roomId: string, nickname: string): Promise<RoomHa
   emitStatus("joining");
 
   const color = colorForUser(nickname);
-  const me: PeerInfo = { peerId: crypto.randomUUID(), nickname, color };
+  const country = await resolveCountry(); // best-effort; undefined si falla/tarda
+  const me: PeerInfo = { peerId: crypto.randomUUID(), nickname, color, country };
   const sig = await openSignaling(roomId, me);
 
   const emitPresence = () => {
-    lastMembers = sig.members().map((p) => ({ nickname: p.nickname, color: p.color }));
+    lastMembers = sig.members().map((p) => ({ nickname: p.nickname, color: p.color, country: p.country }));
     presCbs.forEach((c) => c(lastMembers));
   };
 
@@ -252,7 +256,7 @@ export async function joinRoom(roomId: string, nickname: string): Promise<RoomHa
     send(body: string) {
       const clean = sanitizeBody(body);
       if (!clean) return;
-      const msg: ChatMessage = { id: crypto.randomUUID(), nickname, color, body: clean, ts: Date.now() };
+      const msg: ChatMessage = { id: crypto.randomUUID(), nickname, color, body: clean, ts: Date.now(), country };
       emitMessage(msg); // eco local inmediato
       const data = JSON.stringify(msg);
       for (const entry of peers.values()) {

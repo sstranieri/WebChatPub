@@ -1,7 +1,6 @@
 import { MAX_MEMBERS, type Member, type RoomStatus } from "@/lib/mesh";
 import { UsersIcon } from "./icons";
-
-const AVATAR_LIMIT = 4;
+import { Flag } from "./Flag";
 
 function initials(name: string): string {
   const clean = name.trim();
@@ -20,42 +19,43 @@ function connInfo(status?: RoomStatus) {
 }
 
 export function PresenceBar({ members, status }: { members: Member[]; status?: RoomStatus }) {
-  const shown = members.slice(0, AVATAR_LIMIT);
-  const extra = members.length - shown.length;
   const conn = connInfo(status);
 
   return (
     <div className="border-b border-border bg-surface/80 backdrop-blur">
-      <div className="mx-auto w-full max-w-3xl flex items-center gap-2.5 px-3 sm:px-4 py-2">
-        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-muted shrink-0">
-          <UsersIcon className="size-4" />
-          <span className="tabular-nums">
-            {members.length}/{MAX_MEMBERS}
+      <div className="mx-auto w-full max-w-3xl px-3 sm:px-4 py-2">
+        <div className="flex items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 text-xs font-bold text-muted shrink-0">
+            <UsersIcon className="size-4" />
+            <span className="tabular-nums">
+              {members.length}/{MAX_MEMBERS}
+            </span>
           </span>
-        </span>
-
-        <div className="flex -space-x-2 min-w-0 overflow-hidden">
-          {shown.map((m, i) => (
-            <div
-              key={i}
-              title={m.nickname}
-              className="grid place-items-center size-7 rounded-full text-white text-[0.6rem] font-bold font-display ring-2 ring-surface select-none shrink-0"
-              style={{ background: m.color }}
-            >
-              {initials(m.nickname)}
-            </div>
-          ))}
-          {extra > 0 && (
-            <div className="grid place-items-center size-7 rounded-full bg-surface-2 text-muted text-[0.6rem] font-bold ring-2 ring-surface shrink-0">
-              +{extra}
-            </div>
-          )}
+          <span className={"ml-auto inline-flex items-center gap-1.5 text-xs font-semibold shrink-0 " + conn.text}>
+            <span className={"size-2 rounded-full " + conn.dot + (conn.pulse ? " live-dot" : "")} />
+            {conn.label}
+          </span>
         </div>
 
-        <span className={"ml-auto inline-flex items-center gap-1.5 text-xs font-semibold shrink-0 " + conn.text}>
-          <span className={"size-2 rounded-full " + conn.dot + (conn.pulse ? " live-dot" : "")} />
-          {conn.label}
-        </span>
+        {members.length > 0 && (
+          <div className="flex flex-wrap gap-1.5 mt-2">
+            {members.map((m, i) => (
+              <span
+                key={i}
+                className="inline-flex items-center gap-1.5 rounded-full bg-surface-2 border border-border py-1 pl-1 pr-3 max-w-[11rem] animate-pop-in"
+              >
+                <span
+                  className="grid place-items-center size-6 rounded-full text-white text-[0.6rem] font-bold font-display shrink-0 select-none"
+                  style={{ background: m.color }}
+                >
+                  {initials(m.nickname)}
+                </span>
+                <Flag code={m.country} className="text-base" />
+                <span className="text-sm font-bold text-foreground truncate">{m.nickname}</span>
+              </span>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

@@ -1,5 +1,6 @@
 import type { ChatMessage } from "@/lib/mesh";
 import { tokenizeMessage } from "@/lib/sanitize";
+import { Flag } from "./Flag";
 
 function initials(name: string): string {
   const clean = name.trim();
@@ -39,8 +40,9 @@ export function Bubble({ m, mine }: { m: ChatMessage; mine: boolean }) {
 
       <div className={`flex flex-col min-w-0 max-w-[82%] sm:max-w-[70%] ${mine ? "items-end" : "items-start"}`}>
         {!mine && (
-          <span className="text-xs font-bold px-1 mb-0.5 truncate max-w-full" style={{ color: m.color }}>
-            {m.nickname}
+          <span className="flex items-center gap-1 px-1 mb-0.5 max-w-full text-sm font-bold">
+            <Flag code={m.country} />
+            <span className="truncate" style={{ color: m.color }}>{m.nickname}</span>
           </span>
         )}
         <div

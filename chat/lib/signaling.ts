@@ -1,6 +1,6 @@
 import { getSupabase } from "./supabase";
 
-export type PeerInfo = { peerId: string; nickname: string; color: string };
+export type PeerInfo = { peerId: string; nickname: string; color: string; country?: string };
 export type SignalData = { kind: "offer" | "answer" | "candidate"; payload: unknown };
 export type SignalHandle = {
   peerId: string;
@@ -103,7 +103,7 @@ export async function openSignaling(roomId: string, me: PeerInfo): Promise<Signa
       const state = channel.presenceState<PeerInfo>();
       return Object.values(state)
         .flat()
-        .map((p) => ({ peerId: p.peerId, nickname: p.nickname, color: p.color }));
+        .map((p) => ({ peerId: p.peerId, nickname: p.nickname, color: p.color, country: p.country }));
     },
     async leave() {
       await sb.removeChannel(channel);
