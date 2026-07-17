@@ -8,6 +8,7 @@ import { Composer } from "@/components/Composer";
 import { PresenceBar } from "@/components/PresenceBar";
 import { ShareBar } from "@/components/ShareBar";
 import { RoomFullScreen } from "@/components/RoomFullScreen";
+import { ChatIcon, WifiIcon, AlertIcon } from "@/components/icons";
 
 function RoomPageInner() {
   const { id } = useParams<{ id: string }>();
@@ -49,14 +50,38 @@ function RoomPageInner() {
   const shareUrl = typeof window !== "undefined" ? window.location.href.split("?")[0] : "";
 
   return (
-    <main data-status={status} className="min-h-dvh flex flex-col bg-[radial-gradient(circle_at_70%_10%,#fff0fa,#eef6ff)]">
-      <header className="flex items-center justify-between px-4 py-3 bg-white/80 backdrop-blur border-b">
-        <h1 className="font-black text-fuchsia-600">Chat efímero 🎈</h1>
-        <ShareBar url={shareUrl} />
+    <main data-status={status} className="min-h-dvh flex flex-col bg-background">
+      <header className="border-b border-border bg-surface/80 backdrop-blur pt-[env(safe-area-inset-top)]">
+        <div className="mx-auto w-full max-w-3xl flex items-center justify-between gap-3 px-3 sm:px-4 py-2.5">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="grid place-items-center size-8 rounded-xl bg-primary text-on-primary shrink-0">
+              <ChatIcon className="size-5" />
+            </span>
+            <h1 className="font-display font-bold text-foreground truncate">Chat efímero</h1>
+          </div>
+          <ShareBar url={shareUrl} />
+        </div>
       </header>
-      <PresenceBar members={members} />
-      {status === "reconnecting" && <div className="text-center text-xs bg-amber-100 text-amber-700 py-1">Reconectando…</div>}
-      {status === "error" && <div className="text-center text-xs bg-red-100 text-red-700 py-1">Error de conexión</div>}
+
+      <PresenceBar members={members} status={status} />
+
+      {status === "reconnecting" && (
+        <div className="mx-auto w-full max-w-3xl px-3 sm:px-4 pt-2">
+          <div className="flex items-center gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400 px-3 py-1.5 text-sm font-semibold animate-bubble-in">
+            <WifiIcon className="size-4 shrink-0" />
+            Reconectando…
+          </div>
+        </div>
+      )}
+      {status === "error" && (
+        <div role="alert" className="mx-auto w-full max-w-3xl px-3 sm:px-4 pt-2">
+          <div className="flex items-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-400 px-3 py-1.5 text-sm font-semibold animate-bubble-in">
+            <AlertIcon className="size-4 shrink-0" />
+            No se pudo conectar. Revisá tu conexión o volvé a entrar.
+          </div>
+        </div>
+      )}
+
       <MessageList messages={messages} myNick={nick} />
       <Composer onSend={(b) => handleRef.current?.send(b)} />
     </main>
@@ -65,7 +90,9 @@ function RoomPageInner() {
 
 export default function RoomPage() {
   return (
-    <Suspense fallback={<main className="min-h-dvh grid place-items-center bg-[radial-gradient(circle_at_70%_10%,#fff0fa,#eef6ff)]" />}>
+    <Suspense
+      fallback={<main className="min-h-dvh grid place-items-center bg-background text-muted animate-pulse-soft">Cargando…</main>}
+    >
       <RoomPageInner />
     </Suspense>
   );

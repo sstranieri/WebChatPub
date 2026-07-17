@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { generateRoomId, validateNickname, isValidRoomId } from "@/lib/identity";
+import { ChatIcon, SparkIcon, LockIcon, AlertIcon, SendIcon } from "@/components/icons";
 
 export default function Home() {
   const router = useRouter();
@@ -11,36 +12,114 @@ export default function Home() {
 
   function go(roomId: string) {
     const v = validateNickname(nick);
-    if (!v.ok) { setErr(v.error ?? "Nickname inválido"); return; }
+    if (!v.ok) {
+      setErr(v.error ?? "Nickname inválido");
+      return;
+    }
     router.push(`/room/${roomId}?nick=${encodeURIComponent(v.value)}`);
   }
 
-  function create() { go(generateRoomId()); }
-  function join() {
+  function create(e?: React.FormEvent) {
+    e?.preventDefault();
+    go(generateRoomId());
+  }
+
+  function join(e?: React.FormEvent) {
+    e?.preventDefault();
     const id = link.trim().split("/room/").pop()?.split("?")[0] ?? "";
-    if (!isValidRoomId(id)) { setErr("Link inválido"); return; }
+    if (!isValidRoomId(id)) {
+      setErr("Ese link no parece válido");
+      return;
+    }
     go(id);
   }
 
   return (
-    <main className="min-h-dvh grid place-items-center p-6 bg-[radial-gradient(circle_at_30%_20%,#ffe1f5,#e3f0ff)]">
-      <div className="w-full max-w-md rounded-3xl bg-white/80 backdrop-blur p-8 shadow-xl">
-        <h1 className="text-3xl font-black text-fuchsia-600 mb-6">Chat efímero 🎈</h1>
-        <label htmlFor="nick" className="block text-sm font-semibold mb-1">Nickname</label>
-        <input id="nick" value={nick} onChange={(e) => setNick(e.target.value)} maxLength={24}
-          className="w-full rounded-xl border-2 border-fuchsia-200 px-4 py-2 mb-4"
-          placeholder="¿Cómo te llamás?" />
-        <button onClick={create}
-          className="w-full rounded-xl bg-fuchsia-500 text-white font-bold py-3 mb-6 hover:bg-fuchsia-600">
-          Crear sala
-        </button>
-        <div className="text-xs text-gray-500 mb-2">…o pegá un link para unirte</div>
-        <div className="flex gap-2">
-          <input value={link} onChange={(e) => setLink(e.target.value)}
-            className="flex-1 rounded-xl border-2 border-sky-200 px-3 py-2" placeholder="https://…/room/…" />
-          <button onClick={join} className="rounded-xl bg-sky-500 text-white font-bold px-4 hover:bg-sky-600">Unirme</button>
+    <main className="relative min-h-dvh grid place-items-center overflow-hidden px-4 py-8 sm:p-6">
+      {/* Decorative warm glow (works in light & dark) */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 size-[38rem] max-w-[120vw] rounded-full opacity-[0.14] blur-3xl"
+        style={{ background: "var(--primary)" }}
+      />
+
+      <div className="relative w-full max-w-md rounded-3xl bg-surface border border-border shadow-xl shadow-black/5 p-6 sm:p-8 animate-rise-in">
+        <div className="flex items-center gap-3 mb-1">
+          <span className="grid place-items-center size-11 rounded-2xl bg-primary text-on-primary shadow-sm">
+            <ChatIcon className="size-6" />
+          </span>
+          <div>
+            <h1 className="font-display text-2xl font-bold leading-none text-foreground">Chat efímero</h1>
+            <p className="text-xs text-muted mt-1">Salas privadas · sin registro · P2P</p>
+          </div>
         </div>
-        {err && <p className="text-red-500 text-sm mt-3">{err}</p>}
+
+        <form onSubmit={create} className="mt-6">
+          <label htmlFor="nick" className="block text-sm font-bold mb-1.5 text-foreground">
+            Nickname
+          </label>
+          <input
+            id="nick"
+            value={nick}
+            onChange={(e) => {
+              setNick(e.target.value);
+              if (err) setErr("");
+            }}
+            maxLength={24}
+            autoComplete="off"
+            autoCapitalize="off"
+            enterKeyHint="go"
+            placeholder="¿Cómo te llamás?"
+            className="w-full rounded-2xl border border-border bg-background text-foreground placeholder:text-muted text-[16px] px-4 py-3 min-h-[48px] transition-colors focus:border-primary"
+          />
+          <button
+            type="submit"
+            className="mt-3 w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-primary text-on-primary font-bold py-3 min-h-[48px] shadow-sm cursor-pointer transition-transform duration-150 hover:brightness-105 active:scale-[0.98]"
+          >
+            <SparkIcon className="size-5" />
+            Crear sala
+          </button>
+        </form>
+
+        <div className="flex items-center gap-3 my-5" aria-hidden="true">
+          <span className="h-px flex-1 bg-border" />
+          <span className="text-xs font-semibold text-muted">o unite con un link</span>
+          <span className="h-px flex-1 bg-border" />
+        </div>
+
+        <form onSubmit={join} className="flex gap-2">
+          <input
+            value={link}
+            onChange={(e) => {
+              setLink(e.target.value);
+              if (err) setErr("");
+            }}
+            aria-label="Link de la sala"
+            inputMode="url"
+            autoComplete="off"
+            placeholder="https://…/room/…"
+            className="flex-1 min-w-0 rounded-2xl border border-border bg-background text-foreground placeholder:text-muted text-[16px] px-4 py-3 min-h-[48px] transition-colors focus:border-primary"
+          />
+          <button
+            type="submit"
+            aria-label="Unirme a la sala"
+            className="shrink-0 grid place-items-center size-12 rounded-2xl border border-border bg-surface-2 text-foreground cursor-pointer transition-colors hover:border-primary/50 active:scale-95"
+          >
+            <SendIcon className="size-5" />
+          </button>
+        </form>
+
+        {err && (
+          <p role="alert" className="mt-3 inline-flex items-center gap-1.5 text-sm font-semibold text-red-600 dark:text-red-400">
+            <AlertIcon className="size-4 shrink-0" />
+            {err}
+          </p>
+        )}
+
+        <p className="mt-6 flex items-start gap-2 text-xs text-muted leading-relaxed">
+          <LockIcon className="size-4 shrink-0 mt-px" />
+          Los mensajes viajan cifrados directo entre ustedes (P2P) y no se guardan en ningún servidor. Compartí el link solo con quien quieras que entre.
+        </p>
       </div>
     </main>
   );

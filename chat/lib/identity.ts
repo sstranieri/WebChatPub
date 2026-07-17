@@ -23,11 +23,11 @@ export function validateNickname(raw: string): { ok: boolean; value: string; err
   return { ok: true, value };
 }
 
-const PALETTE = [340, 20, 45, 90, 160, 200, 260, 300]; // tonos playful
+const PALETTE = [12, 24, 36, 45, 8, 30, 18, 40]; // tonos cálidos (naranja/ámbar/oro)
 
 export function colorForUser(seed: string): string {
   let h = 0;
   for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) >>> 0;
   const hue = PALETTE[h % PALETTE.length];
-  return `hsl(${hue} 70% 55%)`;
+  return `hsl(${hue} 80% 52%)`;
 }
