@@ -50,7 +50,7 @@ export default function Home() {
             <ChatIcon className="size-6" />
           </span>
           <div className="min-w-0 flex-1">
-            <h1 className="font-display text-2xl font-bold leading-none text-foreground truncate">Chat efímero</h1>
+            <h1 className="font-display text-2xl font-bold leading-none text-foreground truncate lowercase tracking-tight">ephem</h1>
             <p className="text-xs text-muted mt-1 truncate">Salas privadas · sin registro · P2P</p>
           </div>
           <ThemeToggle />
