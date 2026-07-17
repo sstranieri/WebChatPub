@@ -5,6 +5,7 @@ export async function resolveCountry(): Promise<string | undefined> {
   try {
     const res = await fetch("https://get.geojs.io/v1/ip/country.json", {
       signal: AbortSignal.timeout(2500),
+      referrerPolicy: "no-referrer",
     });
     if (!res.ok) return undefined;
     const data = (await res.json()) as { country?: unknown };

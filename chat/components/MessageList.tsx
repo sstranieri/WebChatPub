@@ -20,7 +20,7 @@ export function MessageList({ messages, myNick }: { messages: ChatMessage[]; myN
               </div>
               <p className="font-display font-semibold text-foreground">Todavía no hay mensajes</p>
               <p className="text-sm text-muted mt-1">
-                Escribí algo, o compartí el link para que entren. Los mensajes son efímeros y no se guardan en ningún lado.
+                Escribí algo, o compartí el link para que entren. Los mensajes son efímeros y no se guardan en ningún servidor.
               </p>
             </div>
           </div>

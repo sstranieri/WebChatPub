@@ -9,6 +9,7 @@ export type SignalHandle = {
   onSignal(cb: (from: string, data: SignalData) => void): void;
   signal(to: string, data: SignalData): void;
   members(): PeerInfo[];
+  updateSelf(patch: Partial<PeerInfo>): void;
   leave(): Promise<void>;
 };
 
@@ -49,7 +50,12 @@ export async function openSignaling(roomId: string, me: PeerInfo): Promise<Signa
       for (const p of newPresences) joinCbs.forEach((c) => c(p));
     })
     .on<PeerInfo>("presence", { event: "leave" }, ({ leftPresences }) => {
-      for (const p of leftPresences) leaveCbs.forEach((c) => c(p.peerId));
+      for (const p of leftPresences) {
+        // Un re-track (updateSelf) hace que el ref viejo "salga" aunque el peer
+        // siga presente. Si el peerId sigue en el estado, NO es una salida real:
+        // no disparamos leave (si no, se cerraría la conexión P2P por un cambio de nombre).
+        if (!channel.presenceState()[p.peerId]) leaveCbs.forEach((c) => c(p.peerId));
+      }
     })
     .on("broadcast", { event: "signal" }, ({ payload }) => {
       const { to, from, data } = payload as { to: string; from: string; data: SignalData };
@@ -101,9 +107,18 @@ export async function openSignaling(roomId: string, me: PeerInfo): Promise<Signa
     },
     members() {
       const state = channel.presenceState<PeerInfo>();
-      return Object.values(state)
-        .flat()
-        .map((p) => ({ peerId: p.peerId, nickname: p.nickname, color: p.color, country: p.country }));
+      // Un re-track (updateSelf) puede dejar más de un meta por key. Nos quedamos
+      // con el último (el más reciente) para no duplicar al mismo peer.
+      const out: PeerInfo[] = [];
+      for (const metas of Object.values(state)) {
+        const p = metas[metas.length - 1];
+        if (p) out.push({ peerId: p.peerId, nickname: p.nickname, color: p.color, country: p.country });
+      }
+      return out;
+    },
+    updateSelf(patch) {
+      Object.assign(me, patch);
+      channel.track(me); // re-anuncia la presencia con los datos actualizados
     },
     async leave() {
       await sb.removeChannel(channel);

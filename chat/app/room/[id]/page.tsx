@@ -84,7 +84,7 @@ function JoinGate({ roomId }: { roomId: string }) {
 
         <p className="mt-6 flex items-start gap-2 text-xs text-muted leading-relaxed">
           <LockIcon className="size-4 shrink-0 mt-px" />
-          Los mensajes viajan cifrados directo entre ustedes (P2P) y no se guardan en ningún lado.
+          Los mensajes viajan cifrados directo entre ustedes (P2P) y no se guardan en ningún servidor.
         </p>
       </div>
     </main>
@@ -98,6 +98,7 @@ function RoomPageInner() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
   const [status, setStatus] = useState<RoomStatus>("joining");
+  const [myNick, setMyNick] = useState(nick); // nombre efectivo (puede llevar número)
   const handleRef = useRef<RoomHandle | null>(null);
 
   useEffect(() => {
@@ -109,6 +110,7 @@ function RoomPageInner() {
     joinRoom(id, nick).then((h) => {
       if (!alive) { h.leave(); return; }
       handle = h; handleRef.current = h;
+      setMyNick(h.nickname); // el nombre pudo cambiar si hubo colisión (Ana -> Ana 2)
       // Restaurar scrollback local (solo cliente) al conectar.
       const saved = sessionStorage.getItem(`chat:${id}`);
       if (saved) setMessages(JSON.parse(saved));
@@ -116,8 +118,8 @@ function RoomPageInner() {
       h.onPresence(setMembers);
       h.onMessage((m) => setMessages((prev) => {
         if (prev.some((p) => p.id === m.id)) return prev;
-        const next = [...prev, m];
-        sessionStorage.setItem(`chat:${id}`, JSON.stringify(next.slice(-200)));
+        const next = [...prev, m].slice(-200); // cota en memoria (anti-OOM ante flood)
+        sessionStorage.setItem(`chat:${id}`, JSON.stringify(next));
         return next;
       }));
     }).catch((e) => { if (!alive) return; if (e.message === "full") setStatus("full"); else setStatus("error"); });
@@ -169,7 +171,7 @@ function RoomPageInner() {
         </div>
       )}
 
-      <MessageList messages={messages} myNick={nick} />
+      <MessageList messages={messages} myNick={myNick} />
       <Composer onSend={(b) => handleRef.current?.send(b)} />
     </main>
   );

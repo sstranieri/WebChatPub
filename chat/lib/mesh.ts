@@ -7,6 +7,7 @@ export type ChatMessage = { id: string; nickname: string; color: string; body: s
 export type Member = { nickname: string; color: string; country?: string };
 export type RoomStatus = "joining" | "joined" | "full" | "reconnecting" | "error";
 export type RoomHandle = {
+  nickname: string; // nombre efectivo (puede diferir del pedido si hubo colisión)
   send(body: string): void;
   onMessage(cb: (m: ChatMessage) => void): void;
   onPresence(cb: (members: Member[]) => void): void;
@@ -18,8 +19,11 @@ export const MAX_MEMBERS = 8;
 const STUN = ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"];
 const NICK_MAX = 24;
 const ID_MAX = 100;
-const COLOR_MAX = 32;
 const RECOVERY_MS = 8000; // ventana de gracia para "disconnected" transitorio
+const RX_MAX_PER_WINDOW = 40; // rate limit de recepción por peer (~20 msg/s)
+const RX_WINDOW_MS = 2000;
+const PENDING_CAND_MAX = 50; // cota de candidatos ICE bufferizados por peer
+const MAX_CONNECTIONS = 16; // cota dura de conexiones/keys (aforo real es 8; deja margen)
 
 // PURO: la conexión la inicia el peer con peerId menor (rompe el "glare").
 export function shouldInitiate(myPeerId: string, otherPeerId: string): boolean {
@@ -51,10 +55,12 @@ export function parseIncomingMessage(raw: unknown): ChatMessage | null {
   const country = typeof o.country === "string" && /^[a-z]{2}$/.test(o.country) ? o.country : undefined;
   return {
     id: o.id.slice(0, ID_MAX),
-    nickname: o.nickname.slice(0, NICK_MAX),
-    color: o.color.slice(0, COLOR_MAX),
+    nickname: sanitizeBody(o.nickname).slice(0, NICK_MAX) || "?",
+    // Nunca confiar en el color del peer (podría ser `url(...)` y beaconear):
+    // se recalcula localmente a partir del nombre.
+    color: colorForUser(o.nickname),
     body,
-    ts: typeof o.ts === "number" ? o.ts : Date.now(),
+    ts: Number.isFinite(o.ts) ? (o.ts as number) : Date.now(),
     system: false,
     country,
   };
@@ -86,13 +92,19 @@ export async function joinRoom(roomId: string, nickname: string): Promise<RoomHa
 
   emitStatus("joining");
 
-  const color = colorForUser(nickname);
+  let myNickname = nickname;
+  let myColor = colorForUser(nickname);
   const country = await resolveCountry(); // best-effort; undefined si falla/tarda
-  const me: PeerInfo = { peerId: crypto.randomUUID(), nickname, color, country };
+  const me: PeerInfo = { peerId: crypto.randomUUID(), nickname: myNickname, color: myColor, country };
   const sig = await openSignaling(roomId, me);
 
   const emitPresence = () => {
-    lastMembers = sig.members().map((p) => ({ nickname: p.nickname, color: p.color, country: p.country }));
+    // Los datos de presencia son autodeclarados/públicos: saneamos antes de mostrar.
+    lastMembers = sig.members().map((p) => ({
+      nickname: sanitizeBody(p.nickname).slice(0, NICK_MAX) || "?",
+      color: colorForUser(p.nickname), // recalculado local, nunca el color del peer
+      country: typeof p.country === "string" && /^[a-z]{2}$/.test(p.country) ? p.country : undefined,
+    }));
     presCbs.forEach((c) => c(lastMembers));
   };
 
@@ -101,6 +113,22 @@ export async function joinRoom(roomId: string, nickname: string): Promise<RoomHa
     emitStatus("full");
     await sig.leave();
     throw new Error("full");
+  }
+
+  // Nombres únicos: si ya hay alguien con este nombre en la sala, agregar un número
+  // ("Ana" -> "Ana 2" -> "Ana 3"...) y re-anunciar la presencia.
+  const takenNames = new Set(
+    sig.members().filter((p) => p.peerId !== me.peerId).map((p) => p.nickname)
+  );
+  if (takenNames.has(myNickname)) {
+    let n = 2;
+    while (takenNames.has(`${myNickname} ${n}`)) n++;
+    myNickname = `${myNickname} ${n}`;
+    myColor = colorForUser(myNickname);
+    me.nickname = myNickname;
+    me.color = myColor;
+    sig.updateSelf({ nickname: myNickname, color: myColor });
+    emitPresence();
   }
 
   const peers = new Map<string, PeerEntry>();
@@ -123,9 +151,10 @@ export async function joinRoom(roomId: string, nickname: string): Promise<RoomHa
     earlyCandidates.delete(id);
   }
 
-  function makeConnection(otherId: string, initiator: boolean): PeerEntry {
+  function makeConnection(otherId: string, initiator: boolean): PeerEntry | undefined {
     const existing = peers.get(otherId);
     if (existing) return existing;
+    if (peers.size >= MAX_CONNECTIONS) return undefined; // cota anti-flood de conexiones
 
     const pc = new RTCPeerConnection({ iceServers: [{ urls: STUN }] });
     const entry: PeerEntry = { pc, remoteSet: false, pending: [], outbox: [] };
@@ -171,7 +200,14 @@ export async function joinRoom(roomId: string, nickname: string): Promise<RoomHa
         for (const d of entry.outbox) dc.send(d);
         entry.outbox = [];
       };
+      let rxCount = 0;
+      let rxWindow = Date.now();
       dc.onmessage = (ev) => {
+        // Rate limit de recepción por peer: descarta floods (un peer malicioso
+        // puede llamar dc.send en loop y saltearse el throttle del Composer).
+        const now = Date.now();
+        if (now - rxWindow > RX_WINDOW_MS) { rxWindow = now; rxCount = 0; }
+        if (++rxCount > RX_MAX_PER_WINDOW) return;
         const m = parseIncomingMessage(ev.data);
         if (m) emitMessage(m);
       };
@@ -204,6 +240,7 @@ export async function joinRoom(roomId: string, nickname: string): Promise<RoomHa
     try {
       if (data.kind === "offer") {
         const entry = makeConnection(from, false);
+        if (!entry) return; // conexiones al tope: ignorar (anti-flood)
         await entry.pc.setRemoteDescription(data.payload as RTCSessionDescriptionInit);
         await flushCandidates(entry);
         const answer = await entry.pc.createAnswer();
@@ -218,14 +255,15 @@ export async function joinRoom(roomId: string, nickname: string): Promise<RoomHa
         const cand = data.payload as RTCIceCandidateInit;
         const entry = peers.get(from);
         if (!entry) {
-          // Candidato antes de la oferta: lo guardamos hasta crear la conexión.
+          // Candidato antes de la oferta: lo guardamos (con cotas) hasta crear la conexión.
+          if (!earlyCandidates.has(from) && earlyCandidates.size >= MAX_CONNECTIONS) return;
           const buf = earlyCandidates.get(from) ?? [];
-          buf.push(cand);
+          if (buf.length < PENDING_CAND_MAX) buf.push(cand);
           earlyCandidates.set(from, buf);
           return;
         }
         if (entry.remoteSet) await entry.pc.addIceCandidate(cand);
-        else entry.pending.push(cand);
+        else if (entry.pending.length < PENDING_CAND_MAX) entry.pending.push(cand);
       }
     } catch {
       teardownPeer(from);
@@ -253,10 +291,11 @@ export async function joinRoom(roomId: string, nickname: string): Promise<RoomHa
   emitPresence();
 
   return {
+    nickname: myNickname,
     send(body: string) {
       const clean = sanitizeBody(body);
       if (!clean) return;
-      const msg: ChatMessage = { id: crypto.randomUUID(), nickname, color, body: clean, ts: Date.now(), country };
+      const msg: ChatMessage = { id: crypto.randomUUID(), nickname: myNickname, color: myColor, body: clean, ts: Date.now(), country };
       emitMessage(msg); // eco local inmediato
       const data = JSON.stringify(msg);
       for (const entry of peers.values()) {
