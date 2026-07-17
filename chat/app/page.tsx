@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { generateRoomId, validateNickname, isValidRoomId } from "@/lib/identity";
 import { ChatIcon, SparkIcon, LockIcon, AlertIcon, SendIcon } from "@/components/icons";
+import { ThemeToggle } from "@/components/ThemeToggle";
 
 export default function Home() {
   const router = useRouter();
@@ -45,13 +46,14 @@ export default function Home() {
 
       <div className="relative w-full max-w-md rounded-3xl bg-surface border border-border shadow-xl shadow-black/5 p-6 sm:p-8 animate-rise-in">
         <div className="flex items-center gap-3 mb-1">
-          <span className="grid place-items-center size-11 rounded-2xl bg-primary text-on-primary shadow-sm">
+          <span className="grid place-items-center size-11 rounded-2xl bg-primary text-on-primary shadow-sm shrink-0">
             <ChatIcon className="size-6" />
           </span>
-          <div>
-            <h1 className="font-display text-2xl font-bold leading-none text-foreground">Chat efímero</h1>
-            <p className="text-xs text-muted mt-1">Salas privadas · sin registro · P2P</p>
+          <div className="min-w-0 flex-1">
+            <h1 className="font-display text-2xl font-bold leading-none text-foreground truncate">Chat efímero</h1>
+            <p className="text-xs text-muted mt-1 truncate">Salas privadas · sin registro · P2P</p>
           </div>
+          <ThemeToggle />
         </div>
 
         <form onSubmit={create} className="mt-6">

@@ -9,6 +9,7 @@ import { PresenceBar } from "@/components/PresenceBar";
 import { ShareBar } from "@/components/ShareBar";
 import { RoomFullScreen } from "@/components/RoomFullScreen";
 import { ChatIcon, WifiIcon, AlertIcon, SparkIcon, LockIcon } from "@/components/icons";
+import { ThemeToggle } from "@/components/ThemeToggle";
 
 // Pantalla que pide solo el nickname cuando entrás por un link de sala (sin nick
 // en la URL). En vez de rebotar al inicio, entrás acá mismo.
@@ -36,13 +37,14 @@ function JoinGate({ roomId }: { roomId: string }) {
       />
       <div className="relative w-full max-w-md rounded-3xl bg-surface border border-border shadow-xl shadow-black/5 p-6 sm:p-8 animate-rise-in">
         <div className="flex items-center gap-3 mb-1">
-          <span className="grid place-items-center size-11 rounded-2xl bg-primary text-on-primary shadow-sm">
+          <span className="grid place-items-center size-11 rounded-2xl bg-primary text-on-primary shadow-sm shrink-0">
             <ChatIcon className="size-6" />
           </span>
-          <div>
-            <h1 className="font-display text-2xl font-bold leading-none text-foreground">Te invitaron a una sala</h1>
-            <p className="text-xs text-muted mt-1">Elegí un nombre para entrar</p>
+          <div className="min-w-0 flex-1">
+            <h1 className="font-display text-2xl font-bold leading-none text-foreground truncate">Te invitaron a una sala</h1>
+            <p className="text-xs text-muted mt-1 truncate">Elegí un nombre para entrar</p>
           </div>
+          <ThemeToggle />
         </div>
 
         <form onSubmit={submit} className="mt-6">
@@ -141,7 +143,10 @@ function RoomPageInner() {
             </span>
             <h1 className="font-display font-bold text-foreground truncate">Chat efímero</h1>
           </div>
-          <ShareBar url={shareUrl} />
+          <div className="flex items-center gap-2 shrink-0">
+            <ThemeToggle />
+            <ShareBar url={shareUrl} />
+          </div>
         </div>
       </header>
 

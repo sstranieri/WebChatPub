@@ -28,7 +28,7 @@ export function ShareBar({ url }: { url: string }) {
       }
     >
       {copied ? <CheckIcon className="size-4" /> : <CopyIcon className="size-4" />}
-      <span>{copied ? "¡Copiado!" : "Copiar link"}</span>
+      <span className="hidden sm:inline">{copied ? "¡Copiado!" : "Copiar link"}</span>
     </button>
   );
 }
