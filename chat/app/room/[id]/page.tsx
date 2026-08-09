@@ -135,8 +135,12 @@ function RoomPageInner() {
 
   const shareUrl = typeof window !== "undefined" ? window.location.href.split("?")[0] : "";
 
+  // h-dvh (altura definida), no min-h-dvh: el composer va anclado abajo y el scroll
+  // ocurre dentro de MessageList. Con min-height el contenedor no tiene altura
+  // definida, la lista crece con el contenido en vez de recortarlo y el composer
+  // termina empujado fuera del viewport.
   return (
-    <main data-status={status} className="min-h-dvh flex flex-col bg-background">
+    <main data-status={status} className="h-dvh flex flex-col bg-background">
       <header className="border-b border-border bg-surface/80 backdrop-blur pt-[env(safe-area-inset-top)]">
         <div className="mx-auto w-full max-w-3xl flex items-center justify-between gap-3 px-3 sm:px-4 py-2.5">
           <div className="flex items-center gap-2 min-w-0">

@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { SendIcon } from "./icons";
+import { ClipIcon, SendIcon } from "./icons";
 
 export function Composer({ onSend }: { onSend: (body: string) => void }) {
   const [value, setValue] = useState("");
@@ -33,6 +33,18 @@ export function Composer({ onSend }: { onSend: (body: string) => void }) {
           placeholder="Escribí un mensaje…"
           className="flex-1 min-w-0 rounded-2xl border border-border bg-background text-foreground placeholder:text-muted text-[16px] px-4 py-2.5 min-h-[44px] transition-colors focus:border-primary"
         />
+        {/* Adjuntar archivos: no es P2P, abre zas.red en otra pestaña. Va en _blank
+            a propósito — navegar en la misma pestaña cortaría la sesión de la sala. */}
+        <a
+          href="https://zas.red/"
+          target="_blank"
+          rel="noopener noreferrer"
+          title="Enviar archivos"
+          aria-label="Enviar archivos"
+          className="shrink-0 grid place-items-center size-11 rounded-2xl border border-border bg-surface-2 text-muted transition-[color,border-color,transform] duration-150 hover:text-primary hover:border-primary/50 active:scale-90"
+        >
+          <ClipIcon className="size-5" />
+        </a>
         <button
           type="submit"
           disabled={!canSend}

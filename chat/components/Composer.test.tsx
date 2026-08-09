@@ -12,4 +12,13 @@ describe("Composer", () => {
     expect(onSend).toHaveBeenCalledWith("hola");
     expect(input.value).toBe("");
   });
+
+  it("el clip lleva a zas.red en otra pestaña", () => {
+    render(<Composer onSend={vi.fn()} />);
+    const clip = screen.getByRole("link", { name: /enviar archivos/i });
+    expect(clip.getAttribute("href")).toBe("https://zas.red/");
+    expect(clip.getAttribute("target")).toBe("_blank");
+    // Sin rel, la pestaña destino puede manipular la sala vía window.opener.
+    expect(clip.getAttribute("rel")).toBe("noopener noreferrer");
+  });
 });
