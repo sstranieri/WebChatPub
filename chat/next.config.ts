@@ -1,8 +1,11 @@
 import type { NextConfig } from "next";
 
-// Origen de Supabase (signaling Realtime). Debe coincidir con NEXT_PUBLIC_SUPABASE_URL.
-const SUPABASE = "https://khutcroycnzeuintqbgz.supabase.co";
-const SUPABASE_WS = "wss://khutcroycnzeuintqbgz.supabase.co";
+// Origen de Supabase (signaling Realtime), derivado de NEXT_PUBLIC_SUPABASE_URL
+// para que la CSP siga al proyecto configurado en el entorno.
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+if (!supabaseUrl) throw new Error("Falta NEXT_PUBLIC_SUPABASE_URL");
+const SUPABASE = new URL(supabaseUrl).origin;
+const SUPABASE_WS = SUPABASE.replace(/^https:/, "wss:");
 
 const isDev = process.env.NODE_ENV !== "production";
 
