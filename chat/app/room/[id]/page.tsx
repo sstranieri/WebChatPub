@@ -8,12 +8,14 @@ import { Composer } from "@/components/Composer";
 import { PresenceBar } from "@/components/PresenceBar";
 import { ShareBar } from "@/components/ShareBar";
 import { RoomFullScreen } from "@/components/RoomFullScreen";
+import { MissingKeyScreen } from "@/components/MissingKeyScreen";
+import { parseRoomKey, roomKeyFromHash } from "@/lib/e2e";
 import { ChatIcon, WifiIcon, AlertIcon, SparkIcon, LockIcon } from "@/components/icons";
 import { ThemeToggle } from "@/components/ThemeToggle";
 
 // Pantalla que pide solo el nickname cuando entrás por un link de sala (sin nick
 // en la URL). En vez de rebotar al inicio, entrás acá mismo.
-function JoinGate({ roomId }: { roomId: string }) {
+function JoinGate({ roomId, roomKey }: { roomId: string; roomKey: string }) {
   const router = useRouter();
   const [nick, setNick] = useState("");
   const [err, setErr] = useState("");
@@ -25,7 +27,7 @@ function JoinGate({ roomId }: { roomId: string }) {
       setErr(v.error ?? "Nickname inválido");
       return;
     }
-    router.replace(`/room/${roomId}?nick=${encodeURIComponent(v.value)}`);
+    router.replace(`/room/${roomId}?nick=${encodeURIComponent(v.value)}#k=${roomKey}`);
   }
 
   return (
@@ -84,7 +86,7 @@ function JoinGate({ roomId }: { roomId: string }) {
 
         <p className="mt-6 flex items-start gap-2 text-xs text-muted leading-relaxed">
           <LockIcon className="size-4 shrink-0 mt-px" />
-          Los mensajes viajan cifrados directo entre ustedes (P2P) y no se guardan en ningún servidor.
+          Cifrado de extremo a extremo y post-cuántico. La llave está solo en el link: ningún servidor puede leer los mensajes.
         </p>
       </div>
     </main>
@@ -100,14 +102,24 @@ function RoomPageInner() {
   const [status, setStatus] = useState<RoomStatus>("joining");
   const [myNick, setMyNick] = useState(nick); // nombre efectivo (puede llevar número)
   const handleRef = useRef<RoomHandle | null>(null);
+  // Llave de la sala desde el fragmento (#k=...). undefined = todavía no leída
+  // (el fragmento solo existe en el cliente); null = el link no la trae.
+  const [roomKey, setRoomKey] = useState<string | null | undefined>(undefined);
+  useEffect(() => {
+    // El fragmento solo existe en el cliente: se lee al montar.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setRoomKey(roomKeyFromHash(window.location.hash));
+  }, []);
 
   useEffect(() => {
     if (!isValidRoomId(id)) { router.replace("/"); return; }
     if (!nick) return; // esperar a que el usuario elija su nombre en el gate
+    if (!roomKey) return; // sin llave no se conecta (se muestra MissingKeyScreen)
+    const keyBytes = parseRoomKey(roomKey)!;
 
     let handle: RoomHandle | null = null;
     let alive = true;
-    joinRoom(id, nick).then((h) => {
+    joinRoom(id, nick, keyBytes).then((h) => {
       if (!alive) { h.leave(); return; }
       handle = h; handleRef.current = h;
       setMyNick(h.nickname); // el nombre pudo cambiar si hubo colisión (Ana -> Ana 2)
@@ -127,13 +139,16 @@ function RoomPageInner() {
     const onUnload = () => handle?.leave();
     window.addEventListener("beforeunload", onUnload);
     return () => { alive = false; window.removeEventListener("beforeunload", onUnload); handle?.leave(); };
-  }, [id, nick, router]);
+  }, [id, nick, roomKey, router]);
 
   if (!isValidRoomId(id)) return null;
-  if (!nick) return <JoinGate roomId={id} />;
+  if (roomKey === undefined) return null; // un instante, hasta leer el fragmento
+  if (roomKey === null) return <MissingKeyScreen />;
+  if (!nick) return <JoinGate roomId={id} roomKey={roomKey} />;
   if (status === "full") return <RoomFullScreen />;
 
-  const shareUrl = typeof window !== "undefined" ? window.location.href.split("?")[0] : "";
+  // El link compartido lleva la llave en el fragmento (nunca llega a un servidor).
+  const shareUrl = typeof window !== "undefined" ? `${window.location.origin}/room/${id}#k=${roomKey}` : "";
 
   // h-dvh (altura definida), no min-h-dvh: el composer va anclado abajo y el scroll
   // ocurre dentro de MessageList. Con min-height el contenedor no tiene altura
@@ -148,6 +163,13 @@ function RoomPageInner() {
               <ChatIcon className="size-5" />
             </span>
             <h1 className="font-display font-bold text-foreground truncate lowercase tracking-tight">rums</h1>
+            <span
+              title="Cifrado de extremo a extremo, post-cuántico (ML-KEM-768 + X25519). La llave viaja solo en el link."
+              className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary/10 text-primary-strong px-2 py-0.5 text-[11px] font-bold shrink-0"
+            >
+              <LockIcon className="size-3.5" />
+              <span className="hidden sm:inline">Cifrado E2E</span>
+            </span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
             <ThemeToggle />

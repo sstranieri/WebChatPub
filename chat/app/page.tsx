@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { generateRoomId, validateNickname, isValidRoomId } from "@/lib/identity";
 import { ChatIcon, SparkIcon, LockIcon, AlertIcon, SendIcon } from "@/components/icons";
 import { ThemeToggle } from "@/components/ThemeToggle";
+import { generateRoomKey, roomKeyFromHash } from "@/lib/e2e";
 
 export default function Home() {
   const router = useRouter();
@@ -11,28 +12,35 @@ export default function Home() {
   const [link, setLink] = useState("");
   const [err, setErr] = useState("");
 
-  function go(roomId: string) {
+  function go(roomId: string, roomKey: string) {
     const v = validateNickname(nick);
     if (!v.ok) {
       setErr(v.error ?? "Nickname inválido");
       return;
     }
-    router.push(`/room/${roomId}?nick=${encodeURIComponent(v.value)}`);
+    router.push(`/room/${roomId}?nick=${encodeURIComponent(v.value)}#k=${roomKey}`);
   }
 
   function create(e?: React.FormEvent) {
     e?.preventDefault();
-    go(generateRoomId());
+    go(generateRoomId(), generateRoomKey());
   }
 
   function join(e?: React.FormEvent) {
     e?.preventDefault();
-    const id = link.trim().split("/room/").pop()?.split("?")[0] ?? "";
+    const raw = link.trim();
+    const hashAt = raw.indexOf("#");
+    const key = hashAt >= 0 ? roomKeyFromHash(raw.slice(hashAt)) : null;
+    const id = (hashAt >= 0 ? raw.slice(0, hashAt) : raw).split("/room/").pop()?.split("?")[0] ?? "";
     if (!isValidRoomId(id)) {
       setErr("Ese link no parece válido");
       return;
     }
-    go(id);
+    if (!key) {
+      setErr("Al link le falta la llave de la sala: pegalo completo");
+      return;
+    }
+    go(id, key);
   }
 
   return (
@@ -120,7 +128,7 @@ export default function Home() {
 
         <p className="mt-6 flex items-start gap-2 text-xs text-muted leading-relaxed">
           <LockIcon className="size-4 shrink-0 mt-px" />
-          Los mensajes viajan cifrados directo entre ustedes (P2P) y no se guardan en ningún servidor. Compartí el link solo con quien quieras que entre.
+          Cifrado de extremo a extremo y post-cuántico, directo entre ustedes (P2P). La llave de la sala viaja solo en el link: compartilo solo con quien quieras que entre.
         </p>
       </div>
     </main>

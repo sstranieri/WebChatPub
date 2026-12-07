@@ -26,7 +26,7 @@ test("con la pantalla llena, el composer sigue visible y scrollea la lista", asy
     sessionStorage.setItem(`chat:${id}`, JSON.stringify(msgs));
   }, [roomId]);
 
-  await page.goto(url);
+  await page.reload(); // (goto a la misma URL con #k= no recarga: es navegación por fragmento)
   await page.waitForSelector('main[data-status="joined"]');
   await expect(page.getByText("mensaje de prueba numero 59")).toBeVisible();
   await page.waitForTimeout(2000); // el scroll suave hasta el final tarda

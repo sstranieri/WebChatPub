@@ -2,6 +2,7 @@ import { openSignaling, type PeerInfo, type SignalData } from "./signaling";
 import { sanitizeBody } from "./sanitize";
 import { colorForUser } from "./identity";
 import { resolveCountry } from "./geo";
+import { createSession, type E2ESession } from "./e2e";
 
 export type ChatMessage = { id: string; nickname: string; color: string; body: string; ts: number; system?: boolean; country?: string };
 export type Member = { nickname: string; color: string; country?: string };
@@ -24,6 +25,7 @@ const RX_MAX_PER_WINDOW = 40; // rate limit de recepción por peer (~20 msg/s)
 const RX_WINDOW_MS = 2000;
 const PENDING_CAND_MAX = 50; // cota de candidatos ICE bufferizados por peer
 const MAX_CONNECTIONS = 16; // cota dura de conexiones/keys (aforo real es 8; deja margen)
+const HANDSHAKE_MS = 10000; // si el handshake E2E no termina en este tiempo, se descarta el peer
 
 // PURO: la conexión la inicia el peer con peerId menor (rompe el "glare").
 export function shouldInitiate(myPeerId: string, otherPeerId: string): boolean {
@@ -71,12 +73,16 @@ type PeerEntry = {
   dc?: RTCDataChannel;
   remoteSet: boolean;
   pending: RTCIceCandidateInit[];
-  outbox: string[]; // mensajes salientes mientras el DataChannel aún no abre
+  outbox: string[]; // mensajes (en claro) a enviar cuando la sesión E2E esté lista
+  e2e: E2ESession;
+  rx: Promise<void>; // cola de procesamiento entrante (el descifrado es async)
+  tx: Promise<void>; // cola de envío: preserva el orden de los contadores
+  hsTimer?: ReturnType<typeof setTimeout>;
 };
 
 const OUTBOX_MAX = 100;
 
-export async function joinRoom(roomId: string, nickname: string): Promise<RoomHandle> {
+export async function joinRoom(roomId: string, nickname: string, roomKey: Uint8Array): Promise<RoomHandle> {
   const msgCbs: Array<(m: ChatMessage) => void> = [];
   const presCbs: Array<(m: Member[]) => void> = [];
   const statusCbs: Array<(s: RoomStatus) => void> = [];
@@ -144,7 +150,7 @@ export async function joinRoom(roomId: string, nickname: string): Promise<RoomHa
 
   function teardownPeer(id: string) {
     const e = peers.get(id);
-    if (e) { e.pc.close(); peers.delete(id); }
+    if (e) { if (e.hsTimer) clearTimeout(e.hsTimer); e.pc.close(); peers.delete(id); }
     disconnected.delete(id);
     const t = recoveryTimers.get(id);
     if (t) { clearTimeout(t); recoveryTimers.delete(id); }
@@ -157,7 +163,11 @@ export async function joinRoom(roomId: string, nickname: string): Promise<RoomHa
     if (peers.size >= MAX_CONNECTIONS) return undefined; // cota anti-flood de conexiones
 
     const pc = new RTCPeerConnection({ iceServers: [{ urls: STUN }] });
-    const entry: PeerEntry = { pc, remoteSet: false, pending: [], outbox: [] };
+    const entry: PeerEntry = {
+      pc, remoteSet: false, pending: [], outbox: [],
+      e2e: createSession(initiator ? "initiator" : "responder", roomKey, roomId),
+      rx: Promise.resolve(), tx: Promise.resolve(),
+    };
     peers.set(otherId, entry);
 
     // Candidatos que llegaron antes de crear esta conexión.
@@ -193,12 +203,19 @@ export async function joinRoom(roomId: string, nickname: string): Promise<RoomHa
       }
     };
 
+    // Cualquier violación del protocolo E2E (llave distinta, mensaje alterado,
+    // replay...) descarta al peer: sin la llave de la sala no hay conversación.
+    const dropPeer = () => {
+      if (peers.get(otherId) !== entry) return;
+      teardownPeer(otherId);
+      refreshConnState();
+    };
+
     const setupChannel = (dc: RTCDataChannel) => {
       entry.dc = dc;
       dc.onopen = () => {
-        // Vaciar los mensajes que se enviaron mientras el canal aún no abría.
-        for (const d of entry.outbox) dc.send(d);
-        entry.outbox = [];
+        entry.hsTimer = setTimeout(() => { if (!entry.e2e.isEstablished()) dropPeer(); }, HANDSHAKE_MS);
+        entry.e2e.start().then((hs1) => { if (hs1) dc.send(hs1); }).catch(dropPeer);
       };
       let rxCount = 0;
       let rxWindow = Date.now();
@@ -208,8 +225,21 @@ export async function joinRoom(roomId: string, nickname: string): Promise<RoomHa
         const now = Date.now();
         if (now - rxWindow > RX_WINDOW_MS) { rxWindow = now; rxCount = 0; }
         if (++rxCount > RX_MAX_PER_WINDOW) return;
-        const m = parseIncomingMessage(ev.data);
-        if (m) emitMessage(m);
+        const data = ev.data;
+        entry.rx = entry.rx.then(async () => {
+          const r = await entry.e2e.handle(data);
+          if (r.reply) dc.send(r.reply);
+          if (r.established) {
+            if (entry.hsTimer) { clearTimeout(entry.hsTimer); entry.hsTimer = undefined; }
+            // Vaciar lo que se escribió mientras se negociaba.
+            for (const d of entry.outbox) sendSecure(entry, d);
+            entry.outbox = [];
+          }
+          if (r.plaintext !== undefined) {
+            const m = parseIncomingMessage(r.plaintext);
+            if (m) emitMessage(m);
+          }
+        }).catch(dropPeer);
       };
     };
 
@@ -228,6 +258,14 @@ export async function joinRoom(roomId: string, nickname: string): Promise<RoomHa
       pc.ondatachannel = (ev) => setupChannel(ev.channel);
     }
     return entry;
+  }
+
+  // Cifra y envía en orden (los contadores deben llegar en secuencia).
+  function sendSecure(entry: PeerEntry, plain: string) {
+    entry.tx = entry.tx.then(async () => {
+      const wire = await entry.e2e.encrypt(plain);
+      if (entry.dc?.readyState === "open") entry.dc.send(wire);
+    }).catch(() => { /* el peer se cae por su lado */ });
   }
 
   async function flushCandidates(entry: PeerEntry) {
@@ -299,10 +337,10 @@ export async function joinRoom(roomId: string, nickname: string): Promise<RoomHa
       emitMessage(msg); // eco local inmediato
       const data = JSON.stringify(msg);
       for (const entry of peers.values()) {
-        if (entry.dc && entry.dc.readyState === "open") {
-          entry.dc.send(data);
+        if (entry.e2e.isEstablished()) {
+          sendSecure(entry, data);
         } else if (entry.outbox.length < OUTBOX_MAX) {
-          // El canal aún no abrió (negociación en curso): encolar y enviar al abrir.
+          // Canal o handshake E2E en curso: encolar y enviar cifrado al establecerse.
           entry.outbox.push(data);
         }
       }
@@ -315,7 +353,7 @@ export async function joinRoom(roomId: string, nickname: string): Promise<RoomHa
       for (const t of recoveryTimers.values()) clearTimeout(t);
       recoveryTimers.clear();
       disconnected.clear();
-      for (const { pc } of peers.values()) pc.close();
+      for (const { pc, hsTimer } of peers.values()) { if (hsTimer) clearTimeout(hsTimer); pc.close(); }
       peers.clear();
       await sig.leave();
     },

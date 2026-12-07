@@ -18,6 +18,6 @@ describe("Home", () => {
     render(<Home />);
     fireEvent.change(screen.getByLabelText(/nickname/i), { target: { value: "Pepe" } });
     fireEvent.click(screen.getByRole("button", { name: /crear sala/i }));
-    expect(push).toHaveBeenCalledWith(expect.stringMatching(/^\/room\/[A-Za-z0-9_-]{22}\?nick=Pepe$/));
+    expect(push).toHaveBeenCalledWith(expect.stringMatching(/^\/room\/[A-Za-z0-9_-]{22}\?nick=Pepe#k=[A-Za-z0-9_-]{43}$/));
   });
 });
